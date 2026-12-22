@@ -7,7 +7,8 @@ from PIL import Image
 from transformers import AutoConfig, AutoModelForCausalLM 
 from janus.models  import MultiModalityCausalLM, VLChatProcessor 
 from janus.utils.io  import load_pil_images 
-from Upsample import RealESRGAN 
+from Upsample import RealESRGAN
+from image_sampling import image_generator, sample_image_token
  
 # 全局配置 
 MODEL_PATH = "deepseek-ai/Janus-Pro-1B"
@@ -82,7 +83,7 @@ def multimodal_understanding(image, question, seed=42, top_p=0.95, temperature=0
  
 @torch.inference_mode() 
 def generate(input_ids, width=384, height=384, temperature=1.0, parallel_size=1, cfg_weight=5, 
-             image_token_num_per_image=576, patch_size=16):
+             image_token_num_per_image=576, patch_size=16, generator=None):
     """严格保持原始函数名和调用关系"""
     # 原始代码中的generate函数保持不变 
     tokens = torch.zeros((parallel_size  * 2, len(input_ids)), dtype=torch.int,  device=DEVICE)
@@ -108,8 +109,7 @@ def generate(input_ids, width=384, height=384, temperature=1.0, parallel_size=1,
         logit_uncond = logits[1::2, :]
         logits = logit_uncond + cfg_weight * (logit_cond - logit_uncond)
         
-        probs = torch.softmax(logits  / temperature, dim=-1)
-        next_token = torch.multinomial(probs,  num_samples=1)
+        next_token = sample_image_token(logits, temperature, generator)
         generated_tokens[:, i] = next_token.squeeze(dim=-1) 
         
         # 保持原始拼接方式 
@@ -154,6 +154,7 @@ def generate_image(prompt, seed=1234, guidance=5, t2i_temperature=1.0, num_image
         height=384,
         cfg_weight=guidance,
         temperature=t2i_temperature,
+        generator=image_generator(input_ids.device, seed),
         parallel_size=num_images 
     )
     
