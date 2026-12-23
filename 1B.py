@@ -8,7 +8,7 @@ from transformers import AutoConfig, AutoModelForCausalLM
 from janus.models  import MultiModalityCausalLM, VLChatProcessor 
 from janus.utils.io  import load_pil_images 
 from Upsample import RealESRGAN
-from image_sampling import image_generator, sample_image_token
+from image_sampling import image_generator, prompt_batch, sample_image_token
  
 # 全局配置 
 MODEL_PATH = "deepseek-ai/Janus-Pro-1B"
@@ -84,14 +84,7 @@ def multimodal_understanding(image, question, seed=42, top_p=0.95, temperature=0
 @torch.inference_mode() 
 def generate(input_ids, width=384, height=384, temperature=1.0, parallel_size=1, cfg_weight=5, 
              image_token_num_per_image=576, patch_size=16, generator=None):
-    """严格保持原始函数名和调用关系"""
-    # 原始代码中的generate函数保持不变 
-    tokens = torch.zeros((parallel_size  * 2, len(input_ids)), dtype=torch.int,  device=DEVICE)
-    for i in range(parallel_size * 2):
-        tokens[i, :] = input_ids 
-        if i % 2 != 0:
-            tokens[i, 1:-1] = vl_chat_processor.pad_id  
-    
+    tokens = prompt_batch(input_ids, parallel_size, vl_chat_processor.pad_id)
     inputs_embeds = vl_gpt.language_model.get_input_embeddings()(tokens) 
     generated_tokens = torch.zeros((parallel_size,  image_token_num_per_image), dtype=torch.int,  device=DEVICE)
  
@@ -112,9 +105,10 @@ def generate(input_ids, width=384, height=384, temperature=1.0, parallel_size=1,
         next_token = sample_image_token(logits, temperature, generator)
         generated_tokens[:, i] = next_token.squeeze(dim=-1) 
         
-        # 保持原始拼接方式 
-        next_token = torch.cat([next_token.unsqueeze(dim=1),  next_token.unsqueeze(dim=1)],  dim=1).view(-1)
-        
+        # 最后一个 token 已写入结果，无需为下一轮计算嵌入。
+        if i + 1 == image_token_num_per_image:
+            break
+        next_token = next_token.repeat_interleave(2)
         img_embeds = vl_gpt.prepare_gen_img_embeds(next_token) 
         inputs_embeds = img_embeds.unsqueeze(1) 
  

@@ -2,10 +2,27 @@ import unittest
 
 import torch
 
-from image_sampling import image_generator, sample_image_token
+from image_sampling import image_generator, prompt_batch, sample_image_token
 
 
 class ImageSamplingTests(unittest.TestCase):
+    def test_batched_prompts_preserve_endpoints_and_do_not_alias_inputs(self):
+        for ids in ([1], [1, 2], [1, 3, 5, 2]):
+            original = torch.tensor(ids)
+            for count in (1, 5, 10):
+                batch = prompt_batch(original, count, 9)
+                masked = list(ids)
+                masked[1:-1] = [9] * max(0, len(ids) - 2)
+                self.assertEqual(batch.tolist(), [list(ids), masked] * count)
+                self.assertEqual(batch.dtype, torch.int)
+                self.assertEqual(batch.device, original.device)
+                self.assertEqual(original.tolist(), list(ids))
+
+    def test_low_temperature_remains_finite_for_half_precision(self):
+        logits = torch.tensor([[20., 15.], [12., 21.]], dtype=torch.float16)
+        result = sample_image_token(logits, 0.0001, image_generator("cpu", 42))
+        self.assertEqual(result.tolist(), [[0], [1]])
+
     def test_zero_temperature_selects_one_best_token_per_image(self):
         logits = torch.tensor([[0.0, 5.0, 1.0], [4.0, 1.0, 0.0]])
         tokens = sample_image_token(logits, 0, None)
